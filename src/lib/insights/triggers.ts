@@ -81,6 +81,12 @@ export interface Trigger {
 
 const MACRO_KEYS: MacroKey[] = ['calories', 'protein', 'carbs', 'fat']
 
+// Fraction of the daily calorie goal that must be logged before this trigger
+// is allowed to fire. Below this, the day's picture isn't developed enough
+// for a "you're behind on protein" nudge to be useful — early-day deficits
+// resolve themselves at lunch and the card just adds noise.
+const MACRO_GAP_MIN_CAL_PROGRESS = 0.5
+
 async function checkMacroGap(
   ctx: TriggerContext,
 ): Promise<TriggerResult[] | null> {
@@ -96,6 +102,15 @@ async function checkMacroGap(
     protein: await getMacroGoal('protein'),
     carbs: await getMacroGoal('carbs'),
     fat: await getMacroGoal('fat'),
+  }
+
+  // Progress gate — skip until the user's a meaningful fraction of the way
+  // through the day's calories.
+  if (
+    goals.calories > 0 &&
+    totals.calories < goals.calories * MACRO_GAP_MIN_CAL_PROGRESS
+  ) {
+    return null
   }
   const remaining = {
     calories: goals.calories - totals.calories,
