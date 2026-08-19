@@ -229,6 +229,8 @@ export default function Notes() {
             )}
           </Section>
         )}
+
+        <RandomTools />
       </div>
 
       {target !== null && (
@@ -366,6 +368,63 @@ function ArchivedNoteRow({
         Delete
       </button>
     </div>
+  );
+}
+
+function RandomTools() {
+  const [coin, setCoin] = useState<"H" | "T" | null>(null);
+  const [num, setNum] = useState<number | null>(null);
+  const [flipping, setFlipping] = useState(false);
+  const [rolling, setRolling] = useState(false);
+
+  const flip = () => {
+    setFlipping(true);
+    setCoin(Math.random() < 0.5 ? "H" : "T");
+    window.setTimeout(() => setFlipping(false), 220);
+  };
+  const roll = () => {
+    setRolling(true);
+    setNum(Math.floor(Math.random() * 100) + 1);
+    window.setTimeout(() => setRolling(false), 220);
+  };
+
+  return (
+    <Section title="Random">
+      <Card>
+        <div className="grid grid-cols-2 divide-x divide-border">
+          <button
+            onClick={flip}
+            className="flex flex-col items-center gap-1 px-3 py-4 hover:bg-surface-2 active:scale-[0.99]"
+          >
+            <div
+              className={`font-mono text-2xl leading-none text-fg transition-transform duration-200 ${
+                flipping ? "scale-110" : ""
+              }`}
+            >
+              {coin === "H" ? "Heads" : coin === "T" ? "Tails" : "—"}
+            </div>
+            <div className="font-mono text-[10px] uppercase tracking-[0.06em] text-subtle">
+              flip coin
+            </div>
+          </button>
+          <button
+            onClick={roll}
+            className="flex flex-col items-center gap-1 px-3 py-4 hover:bg-surface-2 active:scale-[0.99]"
+          >
+            <div
+              className={`font-mono text-2xl leading-none text-fg transition-transform duration-200 ${
+                rolling ? "scale-110" : ""
+              }`}
+            >
+              {num ?? "—"}
+            </div>
+            <div className="font-mono text-[10px] uppercase tracking-[0.06em] text-subtle">
+              1 – 100
+            </div>
+          </button>
+        </div>
+      </Card>
+    </Section>
   );
 }
 
