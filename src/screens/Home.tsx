@@ -53,14 +53,10 @@ export default function Home({
       const sources = await getICalSources();
       return sources.length;
     }) ?? 0;
-  // Total insights ever generated (minus the Phase 1 demo). Powers the
-  // "Insight history · N" row label so the user sees whether there's
-  // anything worth opening it for.
+  // Total insights ever generated. Powers the "Insight history · N" row
+  // label so the user sees whether there's anything worth opening it for.
   const insightHistoryCount =
-    useLiveQuery(async () => {
-      const rows = await db.insights.toArray();
-      return rows.filter((i) => i.kind !== "phase1_demo").length;
-    }) ?? 0;
+    useLiveQuery(async () => db.insights.count()) ?? 0;
 
   // --- Calendar (live, next 7 days starting tomorrow) ---
   const authSetting = useLiveQuery(() => db.settings.get("google_auth"));

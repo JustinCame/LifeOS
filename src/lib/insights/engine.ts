@@ -61,12 +61,10 @@ export async function runTriggers(
     await setSetting(LAST_RUN_KEY, Date.now())
   }
 
-  // Always seed the Phase 1 demo card once per day so we know the plumbing
-  // still works after every change (until Phase 2's real triggers replace it
-  // in normal daily use — but the demo is harmless).
-  const seeded: Insight[] = []
-  const demo = await seedPhase1Demo()
-  if (demo) seeded.push(demo)
+  // One-time purge of the retired Phase 1 demo card. The seeder used to
+  // re-insert a demo insight every day; both are gone now, but rows may
+  // still sit in existing users' DBs, so drop them on next engine run.
+  await purgeLegacyDemoInsights()
 
   const ctx = makeContext()
   const cap = (await getSetting<number>(DAILY_CAP_KEY)) ?? DEFAULT_DAILY_CAP
@@ -77,7 +75,7 @@ export async function runTriggers(
     return t.cadence === cadence
   })
 
-  const inserted: Insight[] = [...seeded]
+  const inserted: Insight[] = []
   for (const trigger of scoped) {
     try {
       const results = await trigger.check(ctx)
@@ -317,30 +315,16 @@ function modelIdForTier(tier: 'haiku' | 'sonnet' | 'opus'): string {
   }
 }
 
-// ---- Phase 1 demo (kept for now) ----
+// ---- Legacy cleanup ----
 
-async function seedPhase1Demo(): Promise<Insight | null> {
-  const today = startOfDay()
-  const inputHash = `phase1_demo:${today}`
-  const existing = await db.insights.where('kind').equals('phase1_demo').first()
-  if (existing && existing.inputHash === inputHash) return null
-
-  const now = Date.now()
-  const insight: Insight = {
-    coach: 'home',
-    kind: 'phase1_demo',
-    date: today,
-    title: 'Passive insight layer wired up',
-    body: "This is a hardcoded demo card. Real triggers land in Phase 2, starting with macro gaps after you log a meal. Dismiss this once you've confirmed it sticks across a reload.",
-    actions: [],
-    severity: 'info',
-    status: 'new',
-    inputHash,
-    model: 'fake',
-    surface: 'home_top',
-    createdAt: now,
-    updatedAt: now,
-  }
-  const id = await db.insights.add(insight)
-  return { ...insight, id }
+// Runs once per session (guarded by module flag) and once per DB (guarded by
+// setting) to drop any phase1_demo rows left over from the Phase 1 seeder.
+let legacyDemoPurged = false
+async function purgeLegacyDemoInsights(): Promise<void> {
+  if (legacyDemoPurged) return
+  legacyDemoPurged = true
+  const done = await getSetting<boolean>('insights_phase1_demo_purged')
+  if (done) return
+  await db.insights.where('kind').equals('phase1_demo').delete()
+  await setSetting('insights_phase1_demo_purged', true)
 }

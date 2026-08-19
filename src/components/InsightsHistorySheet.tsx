@@ -60,12 +60,9 @@ export default function InsightsHistorySheet({ onClose }: Props) {
   };
 
   const allInsights =
-    useLiveQuery(async () => {
-      const rows = await db.insights.orderBy("createdAt").reverse().toArray();
-      // The Phase 1 demo row is noise for a history view — it never
-      // reflected real data. Filter it out so the log stays useful.
-      return rows.filter((i) => i.kind !== "phase1_demo");
-    }) ?? [];
+    useLiveQuery(async () =>
+      db.insights.orderBy("createdAt").reverse().toArray(),
+    ) ?? [];
 
   const [coachFilters, setCoachFilters] = useState<InsightCoach[]>([]);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
