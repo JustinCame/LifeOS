@@ -51,13 +51,16 @@ export default async function handler(
   req: VercelRequest,
   res: VercelResponse,
 ): Promise<void> {
-  const cronSecret = process.env.CRON_SECRET
-  if (cronSecret) {
-    const auth = req.headers.authorization
-    if (auth !== `Bearer ${cronSecret}`) {
-      res.status(401).send('Unauthorized')
-      return
-    }
+
+const expected = process.env.CRON_SECRET
+  if (!expected) {
+    res.status(500).json({ error: 'server_secret_not_configured' })
+    return
+  }
+  const auth = req.headers.authorization
+  if (auth !== `Bearer ${expected}`) {
+    res.status(401).json({ error: 'unauthorized' })
+    return
   }
 
   const typeParam = req.query.type

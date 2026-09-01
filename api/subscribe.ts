@@ -23,6 +23,17 @@ export default async function handler(
     return
   }
 
+  const expected = process.env.SUBSCRIBE_SECRET
+  if (!expected) {
+    res.status(500).json({ error: 'server_secret_not_configured' })
+    return
+  }
+  const auth = req.headers.authorization
+  if (auth !== `Bearer ${expected}`) {
+    res.status(401).json({ error: 'unauthorized' })
+    return
+  }
+
   let body: { subscription?: unknown; action?: string }
   if (typeof req.body === 'string') {
     try {

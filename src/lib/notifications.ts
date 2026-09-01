@@ -9,6 +9,14 @@
 // the above — they just use the granted permission to fire a notification
 // while the app is open.
 
+import { getSetting } from '../db'
+export const SUBSCRIBE_SECRET_SETTING = 'subscribe_secret'
+
+async function getSubscribeSecret(): Promise<string | null> {
+  const s = await getSetting<string>(SUBSCRIBE_SECRET_SETTING)
+  return s && s.trim() ? s.trim() : null
+}
+
 export type NotificationState =
   | { kind: 'unsupported' }
   | { kind: 'needs-permission' }
@@ -63,10 +71,18 @@ export async function enableNotifications(): Promise<void> {
       applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
     })
   }
-
-  const res = await fetch('/api/subscribe', {
+  const secret = await getSubscribeSecret()
+  if (!secret) {
+    throw new Error(
+      'Missing subscribe_secret. Paste it into Dexie settings before enabling notifications.',
+    )
+  }
+    const res = await fetch('/api/subscribe', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+        headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${secret}`,
+    },   // ← still no Bearer here
     body: JSON.stringify({ subscription: sub.toJSON() }),
   })
   if (!res.ok) {
@@ -80,18 +96,27 @@ export async function disableNotifications(): Promise<void> {
   const sub = await reg.pushManager.getSubscription()
   if (sub) {
     // Tell the server to forget the endpoint, then unsubscribe locally.
-    try {
-      await fetch('/api/subscribe', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ action: 'unsubscribe' }),
-      })
-    } catch {
-      /* still unsubscribe locally even if the server call fails */
+    // If no secret is set the server call is skipped rather than failing
+    // — a "turn it off" request shouldn't error on missing config.
+    const secret = await getSubscribeSecret()
+    if (secret) {
+      try {
+        await fetch('/api/subscribe', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${secret}`,
+          },
+          body: JSON.stringify({ action: 'unsubscribe' }),
+        })
+      } catch {
+        /* still unsubscribe locally even if the server call fails */
+      }
     }
     await sub.unsubscribe()
   }
 }
+
 
 // Fire a notification right now (no push server involved). Used for in-app
 // cues like "PR set!" or "rest timer done." Requires Notification permission
