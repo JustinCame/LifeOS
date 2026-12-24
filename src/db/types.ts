@@ -187,6 +187,71 @@ export interface MealEntry {
   macros: Macros // already scaled by servings
   notes?: string
   createdAt: number
+  logId?: string // shared by every row written by one dining hall tap
+  // Set only on food eaten at the dining hall.
+  dish?: DishEntryRef
+}
+
+/* -------------------- Dining hall (The Dish) -------------------- */
+
+export type DishPeriod = 'breakfast' | 'brunch' | 'lunch' | 'dinner'
+
+export interface DishEntryRef {
+  date: string // New York calendar date, YYYY-MM-DD
+  period: DishPeriod
+  itemKey: string
+  est?: boolean // nutrition was typed in, not listed on the menu
+}
+
+// null means the menu did not list the value. Never treat it as 0.
+export interface DishMacros {
+  calories: number | null
+  protein: number | null
+  carbs: number | null
+  fat: number | null
+}
+
+export interface DishItem {
+  key: string // SKU of the exact serving size
+  name: string
+  stationId: number
+  servingSize: string
+  macros: DishMacros // one listed serving
+}
+
+export interface DishStation {
+  id: number
+  name: string
+}
+
+export interface DishMeal {
+  period: DishPeriod
+  open: number // minutes after midnight, New York
+  close: number
+  stations: DishStation[]
+  items: DishItem[]
+}
+
+export interface DishDay {
+  date: string // YYYY-MM-DD, primary key
+  fetchedAt: number
+  meals: DishMeal[] // open meals only; empty when the hall is closed
+  closure?: { name: string; reopens?: string }
+}
+
+// What the user marked "Not there". Entries are `${period}:${key or id}`.
+export interface DishChoices {
+  date: string // primary key
+  hiddenItems: string[]
+  hiddenStations: string[]
+}
+
+export interface SwipeUse {
+  id?: number
+  weekStart: string // Monday, YYYY-MM-DD
+  date: string
+  period: string // a DishPeriod, or `manual-<timestamp>` for a correction
+  createdAt: number
 }
 
 // One ingredient inside a recipe. Snapshots foodName + per-serving macros so

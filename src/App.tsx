@@ -17,6 +17,8 @@ import BackupSheet from "./components/BackupSheet";
 import type { DailyMetricType } from "./lib/health";
 import { COACH_CONFIG, type CoachKey } from "./lib/coaches";
 import { runTriggers } from "./lib/insights/engine";
+import { refreshDishDay } from "./lib/dish/client";
+import { nyNow } from "./lib/dish/time";
 
 const THEME_KEY = "lifeos:theme";
 type Tab = "home" | "calendar" | "fitness" | "macros" | "health" | "habits" | "notes";
@@ -67,6 +69,7 @@ export default function App() {
 
   useLinkedHabitSync();
   useInsightScheduler();
+  useDishPrefetch();
 
   // Shared handler so Home and Health both open the same MetricSheet for
   // sleep/water — calories still bounce over to the Macros tab.
@@ -201,6 +204,22 @@ function useInsightScheduler() {
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
+  }, []);
+}
+
+// Loads today's dining hall menu on open and on return, so the plan is ready
+// before the Macros tab is. Does nothing until a passcode has been saved.
+function useDishPrefetch() {
+  useEffect(() => {
+    const load = () => {
+      if (document.visibilityState !== "visible") return;
+      void refreshDishDay(nyNow().date).catch(() => {
+        // Ignore: the Macros card reports problems itself.
+      });
+    };
+    load();
+    document.addEventListener("visibilitychange", load);
+    return () => document.removeEventListener("visibilitychange", load);
   }, []);
 }
 

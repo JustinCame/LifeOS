@@ -8,7 +8,7 @@ Three things do reach off-device:
 
 1. **The Anthropic API** — hit directly from the browser using `dangerouslyAllowBrowser: true`. The key is read at call time from `settings["anthropic_api_key"]` in Dexie (`src/lib/anthropic.ts:10-14`), falling back to the `VITE_ANTHROPIC_API_KEY` env var. Both butler chat (`streamChat`, `src/lib/anthropic.ts:125`) and the passive-insight layer (`generateInsight`, `src/lib/insights/generate.ts:115`) share this contract.
 2. **Google APIs** — the OAuth path for calendar sync fires from the browser via `authedFetch` (`src/lib/google.ts:82`), reading events from `calendar/v3/calendars/primary/events` (`src/lib/calendar.ts:75`). Alfred's calendar tools (`src/lib/calendarTools.ts`) also hit Google directly, not through the Vercel functions.
-3. **Vercel serverless functions** — four routes under `/api`, each doing something small: iCal proxy (`api/ical.ts`), push subscription store (`api/subscribe.ts`), morning-brief queue (`api/queue-push.ts`), and push delivery (`api/push.ts`). Vercel KV is shared state between the queue and the cron. The Anthropic key never touches these routes.
+3. **Vercel serverless functions** — five routes under `/api`, each doing something small: iCal proxy (`api/ical.ts`), push subscription store (`api/subscribe.ts`), morning-brief queue (`api/queue-push.ts`), push delivery (`api/push.ts`), and the dining hall menu proxy (`api/dish.ts`). Vercel KV is shared state between the queue and the cron, and caches the menu. The Anthropic key never touches these routes.
 
 The passive-insight layer is fundamentally **deterministic TypeScript deciding when the model may speak, and structured outputs constraining what it says**. Triggers (`src/lib/insights/triggers.ts:868-955`) run on `on_write` (after a mutation helper) or `scheduled` (every ~30 min from `useInsightScheduler` in `src/App.tsx:191`), each with its own coach, surface, and severity. Model calls are guarded by (a) a SHA-256 hash of the exact input slice so we never re-ask about identical data (`engine.ts:137-148`), (b) a per-day cap of 12 (`engine.ts:41-42`), and (c) a per-`kind+subjectKey` cooldown after a dismissal (`engine.ts:150-165`).
 
@@ -104,6 +104,7 @@ graph TD
       IcalFn["/api/ical — GET, URL allowlist, 5 min edge cache (ical.ts)"]
       SubFn["/api/subscribe — POST, NO auth, sets push subscription in KV (subscribe.ts)"]
       QueueFn["/api/queue-push — POST, Bearer QUEUE_PUSH_SECRET, morning slot only (queue-push.ts)"]
+      DishFn["/api/dish — GET, Bearer DISH_PROXY_SECRET, one hall, 6 h KV cache (dish.ts)"]
       PushFn["/api/push — GET, Bearer CRON_SECRET when set, sends via web-push (push.ts)"]
     end
 
@@ -232,6 +233,7 @@ graph TD
 | `sw.js` scheduled timers — `Map<id, setTimeout>` for fitness rest/HIIT/cardio notifications | `public/sw.js:17-54` |
 | `sw.js` push event handler — showNotification with url payload | `public/sw.js:99-119` |
 | `/api/ical` — GET only, URL allowlist regex, 5 min edge cache | `api/ical.ts:22-77` |
+| `/api/dish` — GET, requires `Bearer DISH_PROXY_SECRET`, date within a day of New York today, KV cache with a 5 min pause after failures | `api/dish.ts` |
 | `/api/subscribe` — POST, **no auth**, sets/clears `push:subscription` in KV | `api/subscribe.ts:41-53` |
 | `/api/queue-push` — POST, requires `Bearer QUEUE_PUSH_SECRET`, `ALLOWED_SLOTS = {morning}` | `api/queue-push.ts:36-89` |
 | `/api/push` — GET, requires `Bearer CRON_SECRET` only when the env var is set (bug-adjacent) | `api/push.ts:54-61` |

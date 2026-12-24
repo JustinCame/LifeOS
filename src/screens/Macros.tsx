@@ -8,6 +8,9 @@ import MealEntryEditSheet from "../components/MealEntryEditSheet";
 import QuickAddSheet from "../components/QuickAddSheet";
 import ExportSheet from "../components/ExportSheet";
 import InsightCard from "../components/InsightCard";
+import DishCard from "../components/DishCard";
+import DishSheet from "../components/DishSheet";
+import { useDish } from "../lib/dish/useDish";
 import { exportMacrosText } from "../lib/exports";
 import { db } from "../db";
 import type { InsightSeverity, MealEntry } from "../db/types";
@@ -72,6 +75,9 @@ export default function Macros() {
   const [exportOpen, setExportOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [recipesOpen, setRecipesOpen] = useState(false);
+  const dish = useDish();
+  const showDish = isToday && dish.sameDay;
+  const [dishOpen, setDishOpen] = useState(false);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<MealEntry | null>(null);
   // Default to "remaining" — answers the more useful question mid-day
@@ -234,6 +240,8 @@ export default function Macros() {
           </Card>
         )}
 
+        {showDish && <DishCard dish={dish} onOpen={() => setDishOpen(true)} />}
+
         {/* Insights (passive layer). Silent when nothing's worth saying. */}
         {insights.length > 0 && (
           <div className="mt-[22px] space-y-2">
@@ -270,6 +278,7 @@ export default function Macros() {
                     >
                       <div className="text-base leading-tight">{e.foodName}</div>
                       <div className="mt-0.5 font-mono text-xs text-muted">
+                        {e.dish?.est && <span>est. · </span>}
                         {e.servings !== 1 && (
                           <span>{formatServings(e.servings)}× · </span>
                         )}
@@ -387,6 +396,10 @@ export default function Macros() {
           logDate={selectedDay}
           onClose={() => setRecipesOpen(false)}
         />
+      )}
+
+      {dishOpen && showDish && (
+        <DishSheet dish={dish} onClose={() => setDishOpen(false)} />
       )}
 
       {quickAddOpen && (
