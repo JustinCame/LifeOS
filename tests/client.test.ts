@@ -65,6 +65,27 @@ it('pauses after a wrong passcode until a new one is entered', async () => {
   expect((await refreshDishDay(date)).problem).toBeNull()
 })
 
+it('uses a corrected passcode even while the old request is running', async () => {
+  let finishOld!: (r: Response) => void
+  fetchMock.mockImplementationOnce(() => new Promise<Response>((r) => (finishOld = r))).mockImplementation(async () => good())
+  const old = refreshDishDay(date)
+  await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+  await savePasscode('right')
+  expect((await refreshDishDay(date)).problem).toBeNull()
+  finishOld(reply({}, 401))
+  await old
+  await db.dish_days.clear()
+  expect((await refreshDishDay(date)).problem).toBeNull()
+})
+
+it('tells our own setup problems apart from the dining site', async () => {
+  for (const [status, problem] of [[500, 'setup'], [503, 'setup'], [502, 'server']] as const) {
+    fetchMock.mockImplementation(async () => reply({}, status))
+    await savePasscode('x')
+    expect((await refreshDishDay(date)).problem).toBe(problem)
+  }
+})
+
 it('never saves an unknown format or another day', async () => {
   fetchMock.mockImplementation(async () => reply({ hello: 1 }))
   expect((await refreshDishDay(date)).problem).toBe('format')

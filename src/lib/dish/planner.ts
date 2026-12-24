@@ -14,7 +14,7 @@ const OWN_LIMITS = { items: 4, stations: Infinity }
 const MAX_MAIN = 3
 const MAX_SIDE = 2
 const PROTEIN_HIT = 0.95
-const CALORIE_HIT = 0.1
+export const CALORIE_HIT = 0.1
 const BEAM = 40
 const OWN_POOL = 60
 const NEGLIGIBLE = { calories: 100, protein: 5 }
@@ -63,7 +63,7 @@ export interface PlanInput {
   own: PlanLine[] // the user's saved foods, most used first
 }
 
-export type PlanNote = 'closed' | 'over' | 'no-menu' | 'no-swipes' | 'dish-done' | null
+export type PlanNote = 'closed' | 'over' | 'no-menu' | 'no-swipes' | 'dish-done' | 'full' | null
 
 export interface PlanResult {
   plans: DayPlan[]
@@ -250,6 +250,36 @@ export function countLogged(entries: MealEntry[]): Target {
   )
 }
 
+// The latest meal close that has already passed, or 0. The planner only cares
+// which meals have ended, so this is all the clock it needs.
+export function lastClose(day: DishDay | undefined, minutes: number): number {
+  return Math.max(0, ...(day?.meals ?? []).map((m) => m.close).filter((c) => c <= minutes))
+}
+
+export interface PlanMessage {
+  kind: 'miss' | 'left' // a warning, or just what is still to eat
+  text: string
+}
+
+// A good Dish meal with the rest of the day still open is not a miss.
+export function planMessage(plan: DayPlan, goals: Target): PlanMessage | null {
+  if (plan.hits) return null
+  const over = plan.total.calories - goals.calories
+  const parts = []
+  if (plan.left.protein > 0) parts.push(`${plan.left.protein}g protein`)
+  if (plan.left.calories > 0) parts.push(`${plan.left.calories} kcal`)
+  const gap = parts.join(' and ')
+  const tooMuch = over > goals.calories * CALORIE_HIT
+  if (tooMuch || (plan.dish && !plan.dish.hits)) {
+    const text = [gap && `${gap} short`, over > 0 && `${over} kcal over`].filter(Boolean).join(', ')
+    return { kind: 'miss', text: `Closest plan misses today's goal: ${text}.` }
+  }
+  if (!gap) return null
+  const when = plan.dish || plan.own.length > 0 ? 'after this' : 'today'
+  const hint = plan.own.length === 0 ? " Save foods to your library and they'll be planned here." : ''
+  return { kind: 'left', text: `Still to eat ${when}: ${gap}.${hint}` }
+}
+
 /* ---------- plans ---------- */
 
 function buildMeal(
@@ -325,7 +355,7 @@ export function planDay(input: PlanInput): PlanResult {
     calories: Math.min(share.calories, remaining.calories),
     protein: Math.max(0, Math.min(share.protein, remaining.protein)),
   }
-  if (target.calories < NEGLIGIBLE.calories) return ownOnly('dish-done')
+  if (target.calories < NEGLIGIBLE.calories) return ownOnly(current ? 'dish-done' : 'full')
 
   const options = open
     .map((meal) => ({ meal, plan: buildMeal(meal, target, choices) }))

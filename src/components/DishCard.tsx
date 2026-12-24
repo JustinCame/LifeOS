@@ -1,5 +1,6 @@
 import type { PlanNote } from "../lib/dish/planner";
 import type { DishProblem } from "../lib/dish/client";
+import { SWIPES_PER_WEEK } from "../lib/dish/swipes";
 import type { Dish } from "../lib/dish/useDish";
 import { PasscodeForm, PlanView } from "./DishParts";
 import { Card, Section } from "./primitives";
@@ -9,6 +10,8 @@ const PROBLEMS: Record<Exclude<DishProblem, "no-passcode">, string> = {
   offline: "You're offline.",
   format: "The dining site changed its menu format, so the app can't read it.",
   server: "The dining site didn't answer. The app will try again in a few minutes.",
+  setup: "The menu service isn't working. Check its settings and storage on Vercel.",
+  unknown: "Something went wrong loading the menu.",
 };
 
 export default function DishCard({ dish, onOpen }: { dish: Dish; onOpen: () => void }) {
@@ -23,7 +26,7 @@ export default function DishCard({ dish, onOpen }: { dish: Dish; onOpen: () => v
         meta={`${dish.swipesLeft} ${dish.swipesLeft === 1 ? "swipe" : "swipes"} left`}
       >
         <Card>
-          {dish.lastLog && (
+          {dish.canUndo && (
             <div className="flex items-center justify-between border-b border-border bg-accent-soft pl-3.5 text-sm text-accent-fg">
               <span role="status">Logged</span>
               <button onClick={() => void dish.undo()} className="min-h-[44px] px-3.5 font-medium">
@@ -76,16 +79,16 @@ export default function DishCard({ dish, onOpen }: { dish: Dish; onOpen: () => v
               <PlanView plan={plan} dish={dish} />
             </div>
           )}
-          {day && result && !plan && !result.note && (
-            <div className="px-3.5 py-3 text-sm text-muted">You've hit today's goal.</div>
-          )}
-
-          {day && day.meals.length > 0 && (
+          {!needsPasscode && (day || problem) && (
             <button
               onClick={onOpen}
               className="flex min-h-[48px] w-full items-center justify-between border-t border-border px-3.5 text-left text-sm font-medium text-accent-fg hover:bg-surface-2"
             >
-              {result && result.plans.length > 1 ? "Backup plans and full menu" : "Full menu"}
+              {!day?.meals.length
+                ? "Swipes and passcode"
+                : result && result.plans.length > 1
+                  ? "Backup plans and full menu"
+                  : "Full menu"}
               <span className="text-subtle">›</span>
             </button>
           )}
@@ -112,7 +115,9 @@ function noteText(note: Exclude<PlanNote, null>, dish: Dish): string {
     case "no-menu":
       return "There isn't enough menu information to plan a meal at The Dish yet.";
     case "no-swipes":
-      return "You've used all 5 swipes this week. They reset on Monday.";
+      return `You've used all ${SWIPES_PER_WEEK} swipes this week. They reset on Monday.`;
+    case "full":
+      return "You've already eaten enough today that there's no room for a Dish meal.";
     case "dish-done":
       return "Your Dish meal is logged.";
   }

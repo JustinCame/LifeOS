@@ -1,5 +1,5 @@
 import type { DishDay, DishItem, DishMacros, DishMeal, DishPeriod } from '../../db/types'
-import { hoursFor, scheduleFor, type RawSchedule } from './hours'
+import { DishFormatError, hoursFor, scheduleFor, type RawSchedule } from './hours'
 import { addDays } from './time'
 
 // What /api/dish returns: the dining site's own data with unused fields cut.
@@ -26,13 +26,6 @@ interface RawItem {
   sizes: { id: string; title: string }[]
 }
 
-export class DishFormatError extends Error {
-  constructor() {
-    super('The menu came back in a format the app does not recognise.')
-    this.name = 'DishFormatError'
-  }
-}
-
 const PERIODS: { id: number; name: string; period: DishPeriod }[] = [
   { id: 10, name: 'Breakfast', period: 'breakfast' },
   { id: 13, name: 'Brunch', period: 'brunch' },
@@ -48,6 +41,15 @@ function num(value: unknown, max: number): number | null {
   if (String(value).trim() === '') return null
   const n = Number(value)
   return Number.isFinite(n) && n >= 0 && n <= max ? n : null
+}
+
+// Names end up on screen, in the log and in what the coaches read, so keep
+// them to one short line of plain text.
+function text(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  // eslint-disable-next-line no-control-regex
+  const clean = value.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').trim()
+  return clean ? clean.slice(0, 120) : null
 }
 
 // The site publishes unlisted nutrition as all zeros and hides it. Showing
@@ -68,16 +70,17 @@ const isSkipped = (a: Record<string, unknown>) => isYes(a.is_bulk) || isYes(a.is
 
 function servingText(a: Record<string, unknown>): string {
   const parts = [a.serving_size, a.serving_fraction, a.serving_unit]
-  return parts.filter((p) => typeof p === 'string' && p.trim()).join(' ') || '1 serving'
+  return text(parts.filter((p) => typeof p === 'string' && p.trim()).join(' ')) ?? '1 serving'
 }
 
 function expandItem(raw: RawItem, stationId: number, variants: string[] | null): DishItem[] {
   const a = raw.attributes
-  if (isSkipped(a)) return []
+  const name = text(raw.name)
+  if (!name || isSkipped(a)) return []
   const json = a.configurable_option_attributes
   if (typeof json !== 'string' || !json) {
     return [
-      { key: raw.sku, name: raw.name, stationId, servingSize: servingText(a), macros: readMacros(a) },
+      { key: raw.sku, name, stationId, servingSize: servingText(a), macros: readMacros(a) },
     ]
   }
   const parsed = JSON.parse(json) as Record<string, Record<string, unknown>>
@@ -85,9 +88,9 @@ function expandItem(raw: RawItem, stationId: number, variants: string[] | null):
     .filter(([, v]) => !isSkipped(v) && (!variants || variants.includes(String(v.sku))))
     .map(([optionId, v]) => ({
       key: String(v.sku),
-      name: raw.name,
+      name,
       stationId,
-      servingSize: raw.sizes.find((s) => s.id === optionId)?.title ?? '1 serving',
+      servingSize: text(raw.sizes.find((s) => s.id === optionId)?.title) ?? '1 serving',
       macros: readMacros(v),
     }))
 }
@@ -131,6 +134,7 @@ export function parseDishDay(raw: unknown): DishDay {
   assertShape(raw)
   const { date, fetchedAt } = raw
   const schedule = scheduleFor(raw.schedules, date)
+  if (!schedule) throw new DishFormatError()
   const itemsFor = (id: number) => raw.menus.filter((m) => m.periodId === id).flatMap(parseMenu)
   const allDay = itemsFor(ALL_DAY)
 
@@ -149,20 +153,20 @@ export function parseDishDay(raw: unknown): DishDay {
     meals.push({
       period: p.period,
       ...hours,
-      stations: raw.stations.filter((s) => used.has(s.id)).map(({ id, name }) => ({ id, name })),
+      stations: raw.stations.filter((s) => used.has(s.id)).map(({ id, name }) => ({ id, name: text(name) ?? 'Station' })),
       items,
     })
   }
 
   // Items can be listed while the hall is shut, so hours decide.
-  if (meals.length === 0 && schedule) {
+  if (meals.length === 0) {
     const special = schedule.type !== 'standard'
     return {
       date,
       fetchedAt,
       meals,
       closure: {
-        name: special ? schedule.name : 'Closed today',
+        name: (special && text(schedule.name)) || 'Closed today',
         ...(special && schedule.end_date ? { reopens: addDays(schedule.end_date, 1) } : {}),
       },
     }

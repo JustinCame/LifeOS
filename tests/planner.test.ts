@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto'
 import { describe, expect, it } from 'vitest'
 import type { DishItem, MealEntry } from '../src/db/types'
 import { parseDishDay } from '../src/lib/dish/parse'
-import { padded, planDay, sumLines, type PlanInput, type PlanLine } from '../src/lib/dish/planner'
+import { lastClose, padded, planDay, planMessage, sumLines, type PlanInput, type PlanLine } from '../src/lib/dish/planner'
 import { rawDay } from './fixtures'
 
 const goals = { calories: 2100, protein: 180 }
@@ -124,9 +124,37 @@ describe('planDay', () => {
   })
 
   it('pads only dining hall food', () => {
-    expect(padded({ calories: 100, protein: 10 })).toEqual({ calories: 110.00000000000001, protein: 9 })
+    expect(padded({ calories: 100, protein: 10 }).calories).toBeCloseTo(110)
+    expect(padded({ calories: 100, protein: 10 }).protein).toBeCloseTo(9)
     const [a] = planDay(input({ minutes: 1300, own: [], entries: [entry({ macros: { calories: 100, protein: 10, carbs: 0, fat: 0 } })] })).plans
     expect(a.total).toEqual({ calories: 100, protein: 10 })
+  })
+
+  it('limits saved foods to 2 servings of 4 items', () => {
+    const many = Array.from({ length: 9 }, (_, i) => ({ ...own[0], key: `f${i}`, name: `F${i}`, foodId: i, macros: { calories: 60, protein: 6, carbs: 3, fat: 2 } }))
+    const [a] = planDay(input({ minutes: 1300, own: many })).plans
+    expect(a.own).toHaveLength(4)
+    expect(a.own.every((l) => l.servings <= 2)).toBe(true)
+  })
+
+  it('does not claim a Dish meal was logged when other food filled the day', () => {
+    const other = entry({ macros: { calories: 2050, protein: 100, carbs: 0, fat: 0 } })
+    expect(planDay(input({ entries: [other] })).note).toBe('full')
+  })
+
+  it('warns only when the Dish meal misses or the day runs over', () => {
+    const [good] = planDay(input({ own: [] })).plans
+    expect(planMessage(good, goals)).toMatchObject({ kind: 'left', text: expect.stringContaining('Still to eat after this') })
+    expect(planMessage(planDay(input()).plans[0], goals)).toBeNull()
+    expect(planMessage({ ...good, dish: { ...good.dish!, hits: false } }, goals)!.kind).toBe('miss')
+    const over = { ...good, total: { calories: 2500, protein: 190 }, left: { calories: 0, protein: 0 } }
+    expect(planMessage(over, goals)).toEqual({ kind: 'miss', text: "Closest plan misses today's goal: 400 kcal over." })
+  })
+
+  it('changes its clock only when a meal closes', () => {
+    const { day } = input()
+    expect([600, 659, 660, 839, 840, 1300].map((m) => lastClose(day, m))).toEqual([0, 0, 660, 660, 840, 1200])
+    expect(lastClose(undefined, 600)).toBe(0)
   })
 
   it('is repeatable and quick on a big menu', () => {
@@ -141,7 +169,7 @@ describe('planDay', () => {
     const first = planDay(input({ day }))
     const ms = performance.now() - t
     console.log(`big menu: ${Math.round(ms)}ms`)
-    expect(ms).toBeLessThan(1500)
+    expect(ms).toBeLessThan(500)
     expect(planDay(input({ day }))).toEqual(first)
   })
 })

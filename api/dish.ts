@@ -75,6 +75,13 @@ interface MenuData {
   } | null
 }
 
+// The KV client puts the whole request body in its error messages, which would
+// copy the menu into the logs. Keep only the start.
+function logError(what: string, err: unknown): void {
+  const detail = err instanceof Error ? `${err.name}: ${err.message.slice(0, 120)}` : 'unknown'
+  console.error(`[dish] ${what}: ${detail}`)
+}
+
 const digest = (s: string) => createHash('sha256').update(s).digest()
 
 function nyDate(offsetDays: number): string {
@@ -141,13 +148,14 @@ async function fetchDay(key: string, date: string) {
     const { getLocationRecipes: menu } = await query<MenuData>(key, MENU_QUERY, {
       ...LOCATION, date, mealPeriod, viewType: 'DAILY',
     })
-    menus.push({
-      periodId: mealPeriod,
-      stations: (menu?.locationRecipesMap?.dateSkuMap ?? [])
-        .filter((d) => d.date === date)
-        .flatMap((d) => d.stations),
-      items: (menu?.products?.items ?? []).map(trimItem),
-    })
+    const stations = (menu?.locationRecipesMap?.dateSkuMap ?? [])
+      .filter((d) => d.date === date)
+      .flatMap((d) => d.stations)
+    const items = (menu?.products?.items ?? []).map(trimItem)
+    // Food that belongs to no station means the site changed its format. Say
+    // so rather than showing an empty menu.
+    if (items.length > 0 && stations.length === 0) throw new Error('items without stations')
+    menus.push({ periodId: mealPeriod, stations, items })
   }
   return {
     date,
@@ -195,21 +203,29 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       res.status(502).json({ error: 'upstream_failed' })
       return
     }
+    // Start the pause before fetching. A cached menu is found first, so this
+    // only matters when the fetch or the cache write below fails.
+    await kv.set(failKey, 1, { ex: FAIL_PAUSE_SEC })
   } catch (err) {
     // Without the cache there is no limit on upstream calls, so stop here.
-    console.error('[dish] cache unavailable:', err)
+    logError('cache unavailable', err)
     res.status(503).json({ error: 'cache_unavailable' })
     return
   }
 
+  let day: Awaited<ReturnType<typeof fetchDay>>
   try {
-    const day = await fetchDay(key, date)
+    day = await fetchDay(key, date)
+  } catch (err) {
+    logError('fetch failed', err)
+    res.status(502).json({ error: 'upstream_failed' })
+    return
+  }
+  try {
     const empty = day.menus.every((m) => m.items.length === 0)
     await kv.set(cacheKey, day, { ex: empty ? EMPTY_CACHE_SEC : CACHE_SEC })
-    res.status(200).json(day)
   } catch (err) {
-    console.error('[dish] fetch failed:', err)
-    await kv.set(failKey, 1, { ex: FAIL_PAUSE_SEC }).catch(() => {})
-    res.status(502).json({ error: 'upstream_failed' })
+    logError('cache write failed', err)
   }
+  res.status(200).json(day)
 }

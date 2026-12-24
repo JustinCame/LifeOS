@@ -1,6 +1,7 @@
 import { db, deleteSetting, getSetting, setSetting } from '../../db'
 import type { DishDay } from '../../db/types'
-import { DishFormatError, parseDishDay } from './parse'
+import { DishFormatError } from './hours'
+import { parseDishDay } from './parse'
 
 export const DISH_PASSCODE_SETTING = 'dish_passcode'
 
@@ -8,17 +9,28 @@ const FRESH_MS = 6 * 60 * 60 * 1000
 const EMPTY_FRESH_MS = 30 * 60 * 1000
 const RETRY_PAUSE_MS = 5 * 60 * 1000
 
-export type DishProblem = 'no-passcode' | 'wrong-passcode' | 'offline' | 'format' | 'server'
+export type DishProblem =
+  | 'no-passcode'
+  | 'wrong-passcode'
+  | 'offline'
+  | 'format' // the dining site changed
+  | 'server' // the dining site is not answering
+  | 'setup' // our own proxy or its cache is not working
+  | 'unknown'
 
 export interface DishLoad {
   problem: DishProblem | null
 }
 
 let inFlight: { date: string; run: Promise<DishLoad> } | null = null
+let attempt = 0
 let paused: { date: string; until: number; problem: DishProblem } | null = null
 
 export async function savePasscode(value: string): Promise<void> {
+  // Drop any request still using the old passcode.
   paused = null
+  inFlight = null
+  attempt++
   const clean = value.trim()
   if (clean) await setSetting(DISH_PASSCODE_SETTING, clean)
   else await deleteSetting(DISH_PASSCODE_SETTING)
@@ -41,6 +53,7 @@ export function refreshDishDay(date: string): Promise<DishLoad> {
 }
 
 async function refresh(date: string): Promise<DishLoad> {
+  const mine = attempt
   const saved = await db.dish_days.get(date)
   if (saved && isFresh(saved)) return { problem: null }
 
@@ -49,7 +62,7 @@ async function refresh(date: string): Promise<DishLoad> {
   if (paused?.date === date && Date.now() < paused.until) return { problem: paused.problem }
 
   const fail = (problem: DishProblem, pause = true): DishLoad => {
-    if (pause) paused = { date, until: Date.now() + RETRY_PAUSE_MS, problem }
+    if (pause && mine === attempt) paused = { date, until: Date.now() + RETRY_PAUSE_MS, problem }
     return { problem }
   }
 
@@ -62,15 +75,24 @@ async function refresh(date: string): Promise<DishLoad> {
     return fail('offline', false) // costs the dining site nothing to retry
   }
   if (res.status === 401) return fail('wrong-passcode')
+  if (res.status === 500 || res.status === 503) return fail('setup')
   if (!res.ok) return fail('server')
+
+  let raw: unknown
   try {
-    const day = parseDishDay(await res.json())
+    raw = await res.json()
+  } catch {
+    return fail('offline', false) // the connection dropped part-way
+  }
+  let day: DishDay
+  try {
+    day = parseDishDay(raw)
     if (day.date !== date) throw new DishFormatError()
-    await db.dish_days.put(day)
-    paused = null
-    return { problem: null }
   } catch (err) {
     console.warn('[dish] could not read the menu:', err)
     return fail('format')
   }
+  await db.dish_days.put(day)
+  if (mine === attempt) paused = null
+  return { problem: null }
 }

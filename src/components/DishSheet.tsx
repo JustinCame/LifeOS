@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { DishItem, DishMeal, DishPeriod, Macros } from "../db/types";
 import { hasMacros, isHidden } from "../lib/dish/planner";
+import { SWIPES_PER_WEEK } from "../lib/dish/swipes";
 import { formatMinutes } from "../lib/dish/time";
 import type { Dish } from "../lib/dish/useDish";
 import { LogButton, MacroText, PasscodeForm, PeriodName, PlanView } from "./DishParts";
@@ -11,7 +12,9 @@ const TRANSITION_MS = 280;
 export default function DishSheet({ dish, onClose }: { dish: Dish; onClose: () => void }) {
   const plans = dish.result?.plans.filter((p) => p.dish) ?? [];
   const meals = dish.day?.meals ?? [];
-  const [tab, setTab] = useState<"plans" | "menu">(plans.length > 0 ? "plans" : "menu");
+  const [tab, setTab] = useState<"plans" | "menu">(
+    plans.length > 0 || meals.length === 0 ? "plans" : "menu",
+  );
   const [label, setLabel] = useState<string>("A");
   const [period, setPeriod] = useState<DishPeriod | null>(null);
   const [changing, setChanging] = useState(false);
@@ -64,7 +67,7 @@ export default function DishSheet({ dish, onClose }: { dish: Dish; onClose: () =
           </button>
         </div>
 
-        {dish.lastLog && (
+        {dish.canUndo && (
           <div className="mx-[18px] mb-2 flex items-center justify-between rounded-[10px] bg-accent-soft pl-3 text-sm text-accent-fg">
             <span role="status">Logged</span>
             <button onClick={() => void dish.undo()} className="min-h-[44px] px-3 font-medium">
@@ -77,9 +80,11 @@ export default function DishSheet({ dish, onClose }: { dish: Dish; onClose: () =
           <Chip active={tab === "plans"} onClick={() => setTab("plans")}>
             Plans
           </Chip>
-          <Chip active={tab === "menu"} onClick={() => setTab("menu")}>
-            Menu
-          </Chip>
+          {meals.length > 0 && (
+            <Chip active={tab === "menu"} onClick={() => setTab("menu")}>
+              Menu
+            </Chip>
+          )}
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto px-[18px] pb-8">
@@ -174,7 +179,7 @@ function Swipes({ dish }: { dish: Dish }) {
         <span className="w-5 text-center font-mono text-base">{dish.swipesLeft}</span>
         <button
           onClick={() => void dish.correctSwipes(-1)}
-          disabled={dish.swipesLeft >= 5}
+          disabled={dish.swipesLeft >= SWIPES_PER_WEEK}
           aria-label="One more swipe left"
           className="h-11 w-11 text-xl text-muted disabled:opacity-30"
         >

@@ -5,10 +5,11 @@ import { parseDishDay } from '../src/lib/dish/parse'
 
 const store = vi.hoisted(() => new Map<string, { value: unknown; ex: number }>())
 const kvGet = vi.hoisted(() => vi.fn())
+const kvSet = vi.hoisted(() => vi.fn())
 vi.mock('@vercel/kv', () => ({
   kv: {
     get: kvGet,
-    set: async (k: string, value: unknown, o: { ex: number }) => void store.set(k, { value, ex: o.ex }),
+    set: kvSet,
   },
 }))
 
@@ -58,6 +59,7 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
   store.clear()
   kvGet.mockReset().mockImplementation(async (k: string) => store.get(k)?.value ?? null)
+  kvSet.mockReset().mockImplementation(async (k: string, value: unknown, o: { ex: number }) => void store.set(k, { value, ex: o.ex }))
   fetchMock.mockReset().mockImplementation(upstream())
   process.env.DISH_PROXY_SECRET = SECRET
   process.env.DISH_UPSTREAM_KEY = 'k'
@@ -104,8 +106,32 @@ it('pauses after a failure and hides the details', async () => {
   expect(fetchMock).toHaveBeenCalledTimes(1)
 })
 
+it('still returns the menu when it cannot be cached, without logging it or refetching', async () => {
+  const save = kvSet.getMockImplementation()!
+  kvSet.mockImplementation(async (k: string, v: unknown, o: { ex: number }) => {
+    if (k.startsWith('dish:v1')) throw new Error(`too big, command was: ${' '.repeat(200)}${JSON.stringify(v)}`)
+    return save(k, v, o)
+  })
+  expect((await call()).status).toBe(200)
+  expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain('Mock Item')
+  expect((await call()).status).toBe(502)
+  expect(fetchMock).toHaveBeenCalledTimes(6)
+})
+
+it('reports food with no station as a failure, not an empty menu', async () => {
+  fetchMock.mockImplementation(async (url: string) => {
+    const body = await (await upstream()(url)).json()
+    if (body.data.getLocationRecipes) delete body.data.getLocationRecipes.locationRecipesMap
+    return Response.json(body)
+  })
+  expect((await call()).status).toBe(502)
+})
+
 it('does not fetch without a working cache', async () => {
   kvGet.mockRejectedValue(new Error('down'))
+  expect((await call()).status).toBe(503)
+  kvGet.mockResolvedValue(null)
+  kvSet.mockRejectedValue(new Error('read only'))
   expect((await call()).status).toBe(503)
   expect(fetchMock).not.toHaveBeenCalled()
 })

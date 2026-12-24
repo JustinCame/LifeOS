@@ -64,7 +64,7 @@ graph TD
       MT["macroTools.ts — log_food_from_library, log_new_food (Sebastian)"]
     end
 
-    subgraph dexie["Dexie IndexedDB — schema v14, 21 tables (src/db/index.ts:442-467)"]
+    subgraph dexie["Dexie IndexedDB — schema v15, 24 tables (src/db/index.ts:478-482)"]
       dxSet["settings — anthropic_api_key, queue_push_secret, google_auth, ical_urls, goals..."]
       dxTask["tasks"]
       dxWk["workouts"]
@@ -108,7 +108,7 @@ graph TD
       PushFn["/api/push — GET, Bearer CRON_SECRET when set, sends via web-push (push.ts)"]
     end
 
-    KV["Vercel KV — push:subscription, push:pending:morning (24h TTL)"]
+    KV["Vercel KV — push:subscription, push:pending:morning (24h TTL), dish:v1:DATE (6h TTL)"]
 
     Cron["Vercel Cron scheduler — 4 entries in vercel.json"]
   end
@@ -180,6 +180,9 @@ graph TD
   Today --> IcalFn
 
   IcalFn -->|"server-side fetch, 5 min cache"| GoogICS
+  MacrosDish["Macros — DishCard, via src/lib/dish/client.ts"] --> DishFn
+  DishFn --> KV
+  DishFn -->|"6 queries, one at a time"| DiningSite["Dining site GraphQL API"]
 
   Not -->|"reads / writes"| dxNote
 
@@ -228,7 +231,7 @@ graph TD
 | Macro tools mutate `db.meal_entries` and `db.foods` | `src/lib/macroTools.ts:40, 49, 103, 112` |
 | Calendar tools hit Google directly via `authedFetch` | `src/lib/calendarTools.ts` + `src/lib/google.ts:82` |
 | `listEventsForRange` — iCal path first if configured, OAuth fallback | `src/lib/calendar.ts:48-102` |
-| Dexie schema at v14 (21 tables including notes indexes + insights store) | `src/db/index.ts:442-467` |
+| Dexie schema at v15 (24 tables; v15 adds `dish_days`, `dish_plans`, `swipe_uses`) | `src/db/index.ts:478-482` |
 | `sw.js` v9 shell cache — network-first navigate, cache-first assets | `public/sw.js:69-94` |
 | `sw.js` scheduled timers — `Map<id, setTimeout>` for fitness rest/HIIT/cardio notifications | `public/sw.js:17-54` |
 | `sw.js` push event handler — showNotification with url payload | `public/sw.js:99-119` |
@@ -320,7 +323,7 @@ Only listing things where the source clearly disagrees with what the README or c
 1. **README says "6 conversational butlers" was the older count, now claims "five conversational butlers"**. Both counts miss a nuance: `Chat.tsx` routes the **habits** tab to `Benson` (the goals coach) via `tabToCoachKey` (`src/App.tsx:24-35`) — the habits tab has no butler of its own. That's five distinct butlers as the README says, but the reason isn't "one per data-owning section" — it's that Benson does double duty.
 2. **README says Alfred / Jarvis / Sebastian are the only tool-using butlers.** This matches `Chat.tsx:21-28`. Confirmed correct.
 3. **README says the tool-use loop "runs up to 6 iterations per turn"**. Confirmed at `src/lib/anthropic.ts:161` (`MAX_ITERATIONS = 6`).
-4. **README says the schema is v14 with 21 tables**. Confirmed at `src/db/index.ts:442-467`. But two of those tables are dead:
+4. **README says the schema is v15 with 24 tables**. Confirmed at `src/db/index.ts:478-482`. But two of those tables are dead:
    - **`meals`** — introduced in v1 (`src/db/index.ts:56`), superseded by `meal_entries` in v2 (`:81`). No screen reads or writes it. It still occupies a schema slot on every version bump.
    - **`transactions`** — declared in v1 (`src/db/index.ts:57`) with a full index set, never read or written by any screen or butler prompt I could find. Legacy.
 5. **README says `/api/push` "Bearer secret" auth**. Actual behaviour is *conditional*: `if (cronSecret) { ... check bearer ... }` (`api/push.ts:54-61`). If `CRON_SECRET` is ever unset on the Vercel project, `/api/push` becomes publicly callable — anyone can drain the queued morning brief or trigger a push to your device. This is not a "big" bug for a personal app, but the README's implicit "auth is enforced" claim understates the fail-open path.

@@ -1,5 +1,12 @@
 import { weekdayIndex } from './time'
 
+export class DishFormatError extends Error {
+  constructor() {
+    super('The menu came back in a format the app does not recognise.')
+    this.name = 'DishFormatError'
+  }
+}
+
 export interface RawSchedule {
   name: string
   type: string
@@ -28,20 +35,30 @@ const toMinutes = (hhmm: string) => {
   return h * 60 + m
 }
 
+const RULE = /^([A-Za-z,\- ]+?)\s+(off|closed|[\d:,\- ]+)$/
+const RANGE = /(\d{1,2}:\d{2})-(\d{1,2}:\d{2})/g
+
 // Reads strings like "Mo-Fr 07:00-10:00; Sa,Su off". Later rules win. A day
-// that no rule covers is closed.
+// that no rule covers is closed. Text it cannot read is an error, because
+// guessing "closed" would hide a real menu.
 export function parseOpeningHours(text: string, date: string): Hours | null {
   const day = weekdayIndex(date)
   let result: Hours | null = null
   for (const rule of text.split(';')) {
-    const m = rule.trim().match(/^([A-Za-z,\- ]+?)\s+(off|(\d{1,2}:\d{2})-(\d{1,2}:\d{2}))/)
-    if (!m || !coversDay(m[1], day)) continue
-    if (m[2] === 'off') {
+    if (!rule.trim()) continue
+    const m = rule.trim().match(RULE)
+    if (!m) throw new DishFormatError()
+    const shut = m[2] === 'off' || m[2] === 'closed'
+    const ranges = [...m[2].matchAll(RANGE)]
+    if (!shut && ranges.length === 0) throw new DishFormatError()
+    if (!coversDay(m[1], day)) continue
+    if (shut) {
       result = null
       continue
     }
-    const open = toMinutes(m[3])
-    const close = toMinutes(m[4])
+    // A meal served in two sittings counts as open from first to last.
+    const open = toMinutes(ranges[0][1])
+    const close = toMinutes(ranges.at(-1)![2])
     // "20:00-00:00" and later run past midnight.
     result = { open, close: close <= open ? close + 1440 : close }
   }

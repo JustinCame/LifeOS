@@ -2,15 +2,15 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { db, getSetting, setSetting } from '../../db'
 import type { DishChoices, DishItem, DishPeriod } from '../../db/types'
-import { startOfToday } from '../health'
 import { getMacroGoal, MACRO_GOALS, setMacroGoal } from '../macros'
 import { refreshDishDay, savePasscode, type DishProblem } from './client'
 import { logDish, undoDishLog, type LogRequest } from './log'
-import { ownLines, planDay } from './planner'
+import { lastClose, ownLines, planDay } from './planner'
 import { correctSwipes, SWIPES_PER_WEEK, swipesUsed } from './swipes'
-import { dateToLocalStart, nyNow } from './time'
+import { dateToLocalStart, isDeviceToday, nyNow } from './time'
 
 const GOALS_DISMISSED = 'dish_goals_dismissed'
+const UNDO_MS = 30_000
 const TARGET = { calories: MACRO_GOALS.calories.default, protein: MACRO_GOALS.protein.default }
 
 export function useDish() {
@@ -21,7 +21,10 @@ export function useDish() {
   const { date, minutes } = now
 
   const refresh = useCallback(async () => {
-    const result = await refreshDishDay(date)
+    const result = await refreshDishDay(date).catch((err: unknown) => {
+      console.warn('[dish] refresh failed:', err)
+      return { problem: 'unknown' as const }
+    })
     setProblem(result.problem)
     setLoading(false)
   }, [date])
@@ -44,6 +47,12 @@ export function useDish() {
       window.removeEventListener('online', onVisible)
     }
   }, [refresh])
+
+  useEffect(() => {
+    if (!lastLog) return
+    const timer = window.setTimeout(() => setLastLog(null), UNDO_MS)
+    return () => window.clearTimeout(timer)
+  }, [lastLog])
 
   const data = useLiveQuery(async () => {
     const [day, choices, entries, used, foods, recipes, calories, protein, savedCal, savedProtein, dismissed] =
@@ -71,15 +80,13 @@ export function useDish() {
     }
   }, [date])
 
-  // The planner only cares which meals have closed, so re-plan when one does
-  // rather than every minute.
-  const lastClose = Math.max(0, ...(data?.day?.meals ?? []).map((m) => m.close).filter((c) => c <= minutes))
+  const closed = lastClose(data?.day, minutes)
   const result = useMemo(
     () =>
       data?.day
         ? planDay({
             day: data.day,
-            minutes: lastClose,
+            minutes: closed,
             goals: data.goals,
             entries: data.entries,
             swipesUsed: data.used,
@@ -87,7 +94,7 @@ export function useDish() {
             own: data.own,
           })
         : null,
-    [data, lastClose],
+    [data, closed],
   )
 
   const toggle = async (list: 'hiddenItems' | 'hiddenStations', value: string) => {
@@ -101,9 +108,7 @@ export function useDish() {
   return {
     date,
     minutes,
-    // Away from New York around midnight the phone's day differs from the
-    // hall's. Hide rather than log food to a day the user is not looking at.
-    sameDay: dateToLocalStart(date) === startOfToday(),
+    sameDay: isDeviceToday(date),
     loading: loading || !data,
     problem,
     day: data?.day,
@@ -113,7 +118,8 @@ export function useDish() {
     swipesLeft: Math.max(0, SWIPES_PER_WEEK - (data?.used ?? 0)),
     offerGoals: data?.offerGoals ?? false,
     target: TARGET,
-    lastLog,
+    // Gone once its rows have been deleted by hand or the day has changed.
+    canUndo: lastLog?.date === date && !!data?.entries.some((e) => e.logId === lastLog.id),
     log: async (request: Omit<LogRequest, 'date'>) => {
       await logDish({ ...request, date })
       setLastLog({ id: request.logId, date })

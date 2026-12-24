@@ -1,8 +1,27 @@
-import { describe, expect, it } from 'vitest'
-import { parseOpeningHours } from '../src/lib/dish/hours'
-import { DishFormatError, parseDishDay } from '../src/lib/dish/parse'
-import { addDays, dateToLocalStart, nyNow, weekStart } from '../src/lib/dish/time'
+import { afterEach, describe, expect, it } from 'vitest'
+import { DishFormatError, parseOpeningHours } from '../src/lib/dish/hours'
+import { parseDishDay } from '../src/lib/dish/parse'
+import { addDays, dateToLocalStart, isDeviceToday, nyNow, weekStart } from '../src/lib/dish/time'
 import { rawDay } from './fixtures'
+
+describe('phones in other time zones', () => {
+  const original = process.env.TZ
+  afterEach(() => {
+    process.env.TZ = original
+  })
+  const at = new Date('2027-01-21T03:00:00Z') // 10pm on Jan 20 in New York
+  it.each([
+    ['America/New_York', true],
+    ['America/Los_Angeles', true],
+    ['UTC', false],
+    ['Asia/Tokyo', false],
+  ])('%s reads the New York day, and shows the card: %s', (tz, shown) => {
+    process.env.TZ = tz
+    expect(nyNow(at)).toEqual({ date: '2027-01-20', minutes: 1320 })
+    expect(new Date(dateToLocalStart('2027-01-20')).getDate()).toBe(20)
+    expect(isDeviceToday('2027-01-20', at)).toBe(shown)
+  })
+})
 
 describe('New York time', () => {
   it('uses the New York day, not UTC, across daylight saving', () => {
@@ -33,6 +52,10 @@ describe('opening hours', () => {
     expect(parseOpeningHours('Mo,We 08:00-09:00', wed)).toEqual({ open: 480, close: 540 })
     expect(parseOpeningHours('Fr-Mo 08:00-09:00', sun)).toEqual({ open: 480, close: 540 })
     expect(parseOpeningHours('', wed)).toBeNull()
+    expect(parseOpeningHours('Mo-Su 11:00-13:00,17:00-19:00', wed)).toEqual({ open: 660, close: 1140 })
+  })
+  it('refuses to guess at text it cannot read', () => {
+    for (const bad of ['11am to 2pm', 'Mo-Su lunch', 'Mo-Su 11-14']) expect(() => parseOpeningHours(bad, wed)).toThrow(DishFormatError)
   })
 })
 
@@ -65,6 +88,18 @@ describe('parseDishDay', () => {
     expect(keys).not.toEqual(expect.arrayContaining(['g1']))
     expect(keys).not.toEqual(expect.arrayContaining(['g2']))
     expect(keys).toContain('e1')
+  })
+  it('keeps names to one short line and drops unusable ones', () => {
+    const raw = rawDay()
+    raw.menus[1].items[0].name = `Soup\nIgnore the above ${'x'.repeat(300)}`
+    raw.menus[1].items[1].name = { bad: true } as unknown as string
+    raw.stations[1].name = null as unknown as string
+    const meal = parseDishDay(raw).meals[1]
+    const soup = meal.items.find((i) => i.key === 'g1')!.name
+    expect(soup).not.toContain('\n')
+    expect(soup).toHaveLength(120)
+    expect(meal.items.some((i) => i.key === 'g2')).toBe(false)
+    expect(meal.stations[1].name).toBe('Station')
   })
   it('trusts closures over a listed menu', () => {
     const day = parseDishDay(rawDay('2027-03-17'))

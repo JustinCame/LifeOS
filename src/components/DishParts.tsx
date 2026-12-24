@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import type { DishPeriod, Macros } from "../db/types";
-import type { DayPlan, PlanLine } from "../lib/dish/planner";
+import { planMessage, type DayPlan, type PlanLine } from "../lib/dish/planner";
 import type { Dish } from "../lib/dish/useDish";
 
 const PERIOD_LABELS: Record<DishPeriod, string> = {
@@ -80,16 +80,13 @@ export function PlanView({ plan, dish }: { plan: DayPlan; dish: Dish }) {
   const stationName = (id?: number) =>
     dish.day?.meals.find((m) => m.period === meal?.period)?.stations.find((s) => s.id === id)?.name;
 
-  // A good Dish meal with the rest of the day still open is not a miss.
-  const over = plan.total.calories > dish.goals.calories * 1.1;
-  const onTrack = !over && (meal ? meal.hits : true);
+  const message = planMessage(plan, dish.goals);
 
   return (
     <div>
-      {!plan.hits && !onTrack && (
+      {message?.kind === "miss" && (
         <div className="border-b border-border bg-pause-soft px-3.5 py-2.5 text-sm text-fg">
-          Closest plan misses today's goal: {gapText(plan, dish)}
-          {plan.total.calories <= dish.goals.calories && " short"}.
+          {message.text}
         </div>
       )}
       {meal && (
@@ -120,12 +117,8 @@ export function PlanView({ plan, dish }: { plan: DayPlan; dish: Dish }) {
           ))}
         </>
       )}
-      {!plan.hits && onTrack && (
-        <div className="px-3.5 pb-3 pt-2 text-sm text-muted">
-          {meal || plan.own.length > 0 ? "Still to eat after this" : "Still to eat today"}:{" "}
-          {gapText(plan, dish)}.
-          {plan.own.length === 0 && " Save foods to your library and they'll be planned here."}
-        </div>
+      {message?.kind === "left" && (
+        <div className="px-3.5 pb-3 pt-2 text-sm text-muted">{message.text}</div>
       )}
       {(meal || plan.own.length > 0) && (
         <div className="grid grid-cols-2 gap-2 border-t border-border px-3.5 py-3">
@@ -153,16 +146,6 @@ export function PlanView({ plan, dish }: { plan: DayPlan; dish: Dish }) {
       )}
     </div>
   );
-}
-
-function gapText(plan: DayPlan, dish: Dish): string {
-  const over = plan.total.calories - dish.goals.calories;
-  const parts = [];
-  if (plan.left.protein > 0) parts.push(`${plan.left.protein}g protein`);
-  if (plan.left.calories > 0) parts.push(`${plan.left.calories} kcal`);
-  const gap = parts.join(" and ");
-  if (over <= 0) return gap;
-  return gap ? `${gap} short, ${over} kcal over` : `${over} kcal over`;
 }
 
 function PlanHeading({ title, detail }: { title: React.ReactNode; detail: string }) {

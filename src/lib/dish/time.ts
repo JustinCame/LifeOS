@@ -46,6 +46,13 @@ export function dateToLocalStart(date: string): number {
   return new Date(y, m - 1, d).getTime()
 }
 
+// Away from New York the phone's day can differ from the hall's. Then the card
+// hides, rather than logging food to a day the user is not looking at.
+export function isDeviceToday(date: string, at: Date = new Date()): boolean {
+  const local = new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime()
+  return dateToLocalStart(date) === local
+}
+
 export function formatMinutes(minutes: number): string {
   const h = Math.floor(minutes / 60) % 24
   const m = minutes % 60
