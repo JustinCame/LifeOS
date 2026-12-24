@@ -22,6 +22,9 @@ import type {
   Note,
   Recipe,
   Insight,
+  DishDay,
+  DishChoices,
+  SwipeUse,
 } from './types'
 
 class LifeOSDB extends Dexie {
@@ -46,6 +49,9 @@ class LifeOSDB extends Dexie {
   habit_entries!: Table<HabitEntry, number>
   daily_logs!: Table<DailyLog, number>
   insights!: Table<Insight, number>
+  dish_days!: Table<DishDay, string>
+  dish_plans!: Table<DishChoices, string>
+  swipe_uses!: Table<SwipeUse, number>
 
   constructor() {
     super('LifeOS')
@@ -464,6 +470,15 @@ class LifeOSDB extends Dexie {
       daily_logs: '++id, &date, updatedAt',
       insights:
         '++id, coach, kind, date, status, [kind+date], [status+date], subjectKey, createdAt',
+    })
+
+    // v15: dining hall. Only new stores, so Dexie carries every existing
+    // table forward untouched. The unique [date+period] index is what stops
+    // one meal from ever using two swipes.
+    this.version(15).stores({
+      dish_days: '&date, fetchedAt',
+      dish_plans: '&date',
+      swipe_uses: '++id, weekStart, &[date+period], createdAt',
     })
   }
 }

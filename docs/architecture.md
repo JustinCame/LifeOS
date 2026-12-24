@@ -8,7 +8,7 @@ Three things do reach off-device:
 
 1. **The Anthropic API** — hit directly from the browser using `dangerouslyAllowBrowser: true`. The key is read at call time from `settings["anthropic_api_key"]` in Dexie (`src/lib/anthropic.ts:10-14`), falling back to the `VITE_ANTHROPIC_API_KEY` env var. Both butler chat (`streamChat`, `src/lib/anthropic.ts:125`) and the passive-insight layer (`generateInsight`, `src/lib/insights/generate.ts:115`) share this contract.
 2. **Google APIs** — the OAuth path for calendar sync fires from the browser via `authedFetch` (`src/lib/google.ts:82`), reading events from `calendar/v3/calendars/primary/events` (`src/lib/calendar.ts:75`). Alfred's calendar tools (`src/lib/calendarTools.ts`) also hit Google directly, not through the Vercel functions.
-3. **Vercel serverless functions** — four routes under `/api`, each doing something small: iCal proxy (`api/ical.ts`), push subscription store (`api/subscribe.ts`), morning-brief queue (`api/queue-push.ts`), and push delivery (`api/push.ts`). Vercel KV is shared state between the queue and the cron. The Anthropic key never touches these routes.
+3. **Vercel serverless functions** — five routes under `/api`, each doing something small: iCal proxy (`api/ical.ts`), push subscription store (`api/subscribe.ts`), morning-brief queue (`api/queue-push.ts`), push delivery (`api/push.ts`), and the dining hall menu proxy (`api/dish.ts`). Vercel KV is shared state between the queue and the cron, and caches the menu. The Anthropic key never touches these routes.
 
 The passive-insight layer is fundamentally **deterministic TypeScript deciding when the model may speak, and structured outputs constraining what it says**. Triggers (`src/lib/insights/triggers.ts:868-955`) run on `on_write` (after a mutation helper) or `scheduled` (every ~30 min from `useInsightScheduler` in `src/App.tsx:191`), each with its own coach, surface, and severity. Model calls are guarded by (a) a SHA-256 hash of the exact input slice so we never re-ask about identical data (`engine.ts:137-148`), (b) a per-day cap of 12 (`engine.ts:41-42`), and (c) a per-`kind+subjectKey` cooldown after a dismissal (`engine.ts:150-165`).
 
@@ -64,7 +64,7 @@ graph TD
       MT["macroTools.ts — log_food_from_library, log_new_food (Sebastian)"]
     end
 
-    subgraph dexie["Dexie IndexedDB — schema v14, 21 tables (src/db/index.ts:442-467)"]
+    subgraph dexie["Dexie IndexedDB — schema v15, 24 tables (src/db/index.ts:478-482)"]
       dxSet["settings — anthropic_api_key, queue_push_secret, google_auth, ical_urls, goals..."]
       dxTask["tasks"]
       dxWk["workouts"]
@@ -104,10 +104,11 @@ graph TD
       IcalFn["/api/ical — GET, URL allowlist, 5 min edge cache (ical.ts)"]
       SubFn["/api/subscribe — POST, NO auth, sets push subscription in KV (subscribe.ts)"]
       QueueFn["/api/queue-push — POST, Bearer QUEUE_PUSH_SECRET, morning slot only (queue-push.ts)"]
+      DishFn["/api/dish — GET, Bearer DISH_PROXY_SECRET, one hall, 6 h KV cache (dish.ts)"]
       PushFn["/api/push — GET, Bearer CRON_SECRET when set, sends via web-push (push.ts)"]
     end
 
-    KV["Vercel KV — push:subscription, push:pending:morning (24h TTL)"]
+    KV["Vercel KV — push:subscription, push:pending:morning (24h TTL), dish:v1:DATE (6h TTL)"]
 
     Cron["Vercel Cron scheduler — 4 entries in vercel.json"]
   end
@@ -179,6 +180,9 @@ graph TD
   Today --> IcalFn
 
   IcalFn -->|"server-side fetch, 5 min cache"| GoogICS
+  MacrosDish["Macros — DishCard, via src/lib/dish/client.ts"] --> DishFn
+  DishFn --> KV
+  DishFn -->|"6 queries, one at a time"| DiningSite["Dining site GraphQL API"]
 
   Not -->|"reads / writes"| dxNote
 
@@ -227,11 +231,12 @@ graph TD
 | Macro tools mutate `db.meal_entries` and `db.foods` | `src/lib/macroTools.ts:40, 49, 103, 112` |
 | Calendar tools hit Google directly via `authedFetch` | `src/lib/calendarTools.ts` + `src/lib/google.ts:82` |
 | `listEventsForRange` — iCal path first if configured, OAuth fallback | `src/lib/calendar.ts:48-102` |
-| Dexie schema at v14 (21 tables including notes indexes + insights store) | `src/db/index.ts:442-467` |
+| Dexie schema at v15 (24 tables; v15 adds `dish_days`, `dish_plans`, `swipe_uses`) | `src/db/index.ts:478-482` |
 | `sw.js` v9 shell cache — network-first navigate, cache-first assets | `public/sw.js:69-94` |
 | `sw.js` scheduled timers — `Map<id, setTimeout>` for fitness rest/HIIT/cardio notifications | `public/sw.js:17-54` |
 | `sw.js` push event handler — showNotification with url payload | `public/sw.js:99-119` |
 | `/api/ical` — GET only, URL allowlist regex, 5 min edge cache | `api/ical.ts:22-77` |
+| `/api/dish` — GET, requires `Bearer DISH_PROXY_SECRET`, date within a day of New York today, KV cache with a 5 min pause after failures | `api/dish.ts` |
 | `/api/subscribe` — POST, **no auth**, sets/clears `push:subscription` in KV | `api/subscribe.ts:41-53` |
 | `/api/queue-push` — POST, requires `Bearer QUEUE_PUSH_SECRET`, `ALLOWED_SLOTS = {morning}` | `api/queue-push.ts:36-89` |
 | `/api/push` — GET, requires `Bearer CRON_SECRET` only when the env var is set (bug-adjacent) | `api/push.ts:54-61` |
@@ -318,7 +323,7 @@ Only listing things where the source clearly disagrees with what the README or c
 1. **README says "6 conversational butlers" was the older count, now claims "five conversational butlers"**. Both counts miss a nuance: `Chat.tsx` routes the **habits** tab to `Benson` (the goals coach) via `tabToCoachKey` (`src/App.tsx:24-35`) — the habits tab has no butler of its own. That's five distinct butlers as the README says, but the reason isn't "one per data-owning section" — it's that Benson does double duty.
 2. **README says Alfred / Jarvis / Sebastian are the only tool-using butlers.** This matches `Chat.tsx:21-28`. Confirmed correct.
 3. **README says the tool-use loop "runs up to 6 iterations per turn"**. Confirmed at `src/lib/anthropic.ts:161` (`MAX_ITERATIONS = 6`).
-4. **README says the schema is v14 with 21 tables**. Confirmed at `src/db/index.ts:442-467`. But two of those tables are dead:
+4. **README says the schema is v15 with 24 tables**. Confirmed at `src/db/index.ts:478-482`. But two of those tables are dead:
    - **`meals`** — introduced in v1 (`src/db/index.ts:56`), superseded by `meal_entries` in v2 (`:81`). No screen reads or writes it. It still occupies a schema slot on every version bump.
    - **`transactions`** — declared in v1 (`src/db/index.ts:57`) with a full index set, never read or written by any screen or butler prompt I could find. Legacy.
 5. **README says `/api/push` "Bearer secret" auth**. Actual behaviour is *conditional*: `if (cronSecret) { ... check bearer ... }` (`api/push.ts:54-61`). If `CRON_SECRET` is ever unset on the Vercel project, `/api/push` becomes publicly callable — anyone can drain the queued morning brief or trigger a push to your device. This is not a "big" bug for a personal app, but the README's implicit "auth is enforced" claim understates the fail-open path.

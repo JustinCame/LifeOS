@@ -35,7 +35,11 @@ past workouts and cardio sessions that didn't make it in on the day.
 remaining-vs-eaten toggle, per-meal entries (breakfast/lunch/dinner/
 snack), a Food library with per-serving macros and barcode scanning, a
 Recipes sheet that lets you bundle library foods into a single logged
-entry, and Quick Add for one-off foods you don't want to save.
+entry, and Quick Add for one-off foods you don't want to save. "Today at
+The Dish" reads the dining hall menu, plans a meal that fits the day's
+goals with up to two backups, logs it in one tap, and re-plans from
+whatever has been logged. The planning is plain TypeScript with no model
+calls.
 
 **Health** — daily metrics (weight / sleep / water / mood / energy) with
 14-day sparklines, streak counters, and a per-metric detail sheet.
@@ -179,8 +183,8 @@ whether the latest push has landed on your phone.
 
 - **React 19 + TypeScript 6 + Vite 8 + Tailwind v4**, single-chunk
   bundle. PWA with dark/light themes and mobile-first layout.
-- **Dexie** (IndexedDB) holds all data locally. Schema at version 14
-  with 21 tables including `insights` (the passive-layer store) and
+- **Dexie** (IndexedDB) holds all data locally. Schema at version 15
+  with 24 tables including `insights` (the passive-layer store) and
   `daily_logs` (the journal).
 - **Anthropic SDK** runs client-side with the user's own key (stored
   in Dexie). No server proxy for chat.
@@ -190,9 +194,9 @@ whether the latest push has landed on your phone.
   serverless function (`api/ical.ts`) proxies feeds with a URL
   allowlist so it isn't a general-purpose open proxy.
 - **Vercel serverless** (`api/push.ts`, `api/subscribe.ts`,
-  `api/queue-push.ts`, `api/ical.ts`) + Vercel KV for push
-  subscription state, queued morning briefs, and edge-cached iCal
-  responses.
+  `api/queue-push.ts`, `api/ical.ts`, `api/dish.ts`) + Vercel KV for
+  push subscription state, queued morning briefs, and the cached dining
+  hall menu.
 - **web-push + VAPID** for push delivery; service worker (`public/sw.js`)
   handles both real push events and local scheduled notifications.
 
@@ -202,6 +206,7 @@ whether the latest push has landed on your phone.
 npm install
 npm run dev      # local dev with HMR
 npm run build    # production bundle to dist/
+npm test         # unit tests (Vitest)
 ```
 
 `.env.local` for local dev:
@@ -222,6 +227,13 @@ Vercel env vars for production:
 - `QUEUE_PUSH_SECRET` — bearer secret protecting `/api/queue-push`
   (mirror the same value into the app's `queue_push_secret` Dexie
   setting)
+- `DISH_PROXY_SECRET` — passcode for `/api/dish`, at least 24 random
+  characters (`openssl rand -hex 24`). Enter the same value once in the
+  Macros tab. It is never included in backups.
+- `DISH_UPSTREAM_KEY` — the `x-api-key` value the dining site's own pages
+  send with their menu requests. Menu data is for personal use only under
+  that site's terms, so keep the proxy behind the passcode and don't
+  commit real menus; tests use invented food.
 - `KV_*` — Vercel KV connection env vars (auto-populated when you
   attach a KV store to the project)
 

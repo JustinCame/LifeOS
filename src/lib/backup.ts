@@ -6,7 +6,11 @@ const BACKUP_VERSION = 1
 // backup is safe to paste into a note, email, or cloud doc. Preserved during
 // restore so signing back in / re-pasting the API key isn't required after
 // every restore.
-const SENSITIVE_SETTING_KEYS = ['anthropic_api_key', 'google_auth']
+const SENSITIVE_SETTING_KEYS = [
+  'anthropic_api_key',
+  'google_auth',
+  'dish_passcode',
+]
 
 export interface Backup {
   version: number
@@ -34,6 +38,9 @@ export interface Backup {
     recipes: unknown[]
     habit_entries: unknown[]
     daily_logs: unknown[]
+    dish_days: unknown[]
+    dish_plans: unknown[]
+    swipe_uses: unknown[]
   }
 }
 
@@ -46,7 +53,7 @@ export async function exportAll(): Promise<Backup> {
     tasks, workouts, meals, transactions, habits, goals,
     healthLogs, chatHistory, cachedBriefs, foods, mealEntries, cardioSessions,
     exercises, notes, workoutTemplates, goalJournal, recipes, habitEntries,
-    dailyLogs,
+    dailyLogs, dishDays, dishPlans, swipeUses,
   ] = await Promise.all([
     db.tasks.toArray(),
     db.workouts.toArray(),
@@ -67,6 +74,9 @@ export async function exportAll(): Promise<Backup> {
     db.recipes.toArray(),
     db.habit_entries.toArray(),
     db.daily_logs.toArray(),
+    db.dish_days.toArray(),
+    db.dish_plans.toArray(),
+    db.swipe_uses.toArray(),
   ])
 
   const data = {
@@ -90,6 +100,9 @@ export async function exportAll(): Promise<Backup> {
     recipes,
     habit_entries: habitEntries,
     daily_logs: dailyLogs,
+    dish_days: dishDays,
+    dish_plans: dishPlans,
+    swipe_uses: swipeUses,
   }
 
   const counts: Record<string, number> = {}
@@ -133,6 +146,7 @@ export async function importAll(rawJson: string): Promise<Backup['counts']> {
       db.cached_briefs, db.foods, db.meal_entries, db.cardio_sessions,
       db.exercises, db.notes, db.workout_templates, db.goal_journal,
       db.recipes, db.habit_entries, db.daily_logs,
+      db.dish_days, db.dish_plans, db.swipe_uses,
     ],
     async () => {
       // Preserve sensitive settings — clear only non-sensitive ones.
@@ -164,6 +178,9 @@ export async function importAll(rawJson: string): Promise<Backup['counts']> {
         db.recipes.clear(),
         db.habit_entries.clear(),
         db.daily_logs.clear(),
+        db.dish_days.clear(),
+        db.dish_plans.clear(),
+        db.swipe_uses.clear(),
       ])
 
       // Restore.
@@ -191,6 +208,9 @@ export async function importAll(rawJson: string): Promise<Backup['counts']> {
       await restore(db.recipes, d.recipes)
       await restore(db.habit_entries, d.habit_entries)
       await restore(db.daily_logs, d.daily_logs)
+      await restore(db.dish_days, d.dish_days)
+      await restore(db.dish_plans, d.dish_plans)
+      await restore(db.swipe_uses, d.swipe_uses)
     },
   )
 

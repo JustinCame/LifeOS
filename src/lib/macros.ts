@@ -6,13 +6,14 @@ import type {
   Recipe,
   RecipeIngredient,
 } from '../db/types'
+import { releaseSwipeIfUnused } from './dish/swipes'
 import { startOfToday } from './health'
 import { runTriggers } from './insights/engine'
 
 // Fire the passive-insight layer's on_write triggers after any meal entry
 // insert. Fire-and-forget: if the API is down, the user's key isn't set, or
 // the trigger crashes, logging must still complete cleanly.
-function firePassiveMacroTrigger(): void {
+export function firePassiveMacroTrigger(): void {
   void runTriggers('on_write', ['macro_gap']).catch(() => {
     // Ignore — engine already logs; passive layer must never break logging.
   })
@@ -47,10 +48,10 @@ interface MacroGoalConfig {
 }
 
 export const MACRO_GOALS: Record<MacroKey, MacroGoalConfig> = {
-  calories: { settingKey: 'goal_calories', default: 2200, unit: '', label: 'Calories' },
-  protein: { settingKey: 'goal_protein_g', default: 150, unit: 'g', label: 'Protein' },
-  carbs: { settingKey: 'goal_carbs_g', default: 250, unit: 'g', label: 'Carbs' },
-  fat: { settingKey: 'goal_fat_g', default: 70, unit: 'g', label: 'Fat' },
+  calories: { settingKey: 'goal_calories', default: 2100, unit: '', label: 'Calories' },
+  protein: { settingKey: 'goal_protein_g', default: 180, unit: 'g', label: 'Protein' },
+  carbs: { settingKey: 'goal_carbs_g', default: 200, unit: 'g', label: 'Carbs' },
+  fat: { settingKey: 'goal_fat_g', default: 65, unit: 'g', label: 'Fat' },
 }
 
 export async function getMacroGoal(key: MacroKey): Promise<number> {
@@ -109,7 +110,11 @@ export async function addMealEntry(
 }
 
 export async function deleteMealEntry(id: number): Promise<void> {
-  await db.meal_entries.delete(id)
+  await db.transaction('rw', db.meal_entries, db.swipe_uses, async () => {
+    const entry = await db.meal_entries.get(id)
+    await db.meal_entries.delete(id)
+    if (entry?.dish) await releaseSwipeIfUnused(entry.date, entry.dish)
+  })
 }
 
 // One-off "quick add" entry — for random items the user doesn't want to save

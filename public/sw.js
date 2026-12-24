@@ -1,7 +1,7 @@
 // Minimal shell service worker for LifeOS.
-// Bumped v8 → v9 alongside the scheduled-notification message handler
-// so returning users pick up the new SW rather than the cached-old one.
-const CACHE = 'lifeos-shell-v9';
+// Bumped v9 → v10 when /api/ responses stopped being cached, so returning
+// users drop any stale API responses the old cache was holding.
+const CACHE = 'lifeos-shell-v10';
 const SHELL = ['/', '/manifest.json'];
 
 // Scheduled local notifications. Timers live in the SW rather than the page
@@ -69,6 +69,11 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
+
+  // API responses are live data (calendar feeds, today's menu). Cache-first
+  // would serve the first copy forever, so leave them to the network.
+  const url = new URL(req.url);
+  if (url.origin === self.location.origin && url.pathname.startsWith('/api/')) return;
 
   // Navigation: network first, fall back to cached shell when offline.
   if (req.mode === 'navigate') {

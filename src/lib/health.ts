@@ -34,7 +34,7 @@ export const METRIC_CONFIG: Record<DailyMetricType, MetricConfig> = {
     format: (v) => (Number.isInteger(v) ? v.toString() : v.toFixed(1)),
   },
   calories: {
-    defaultGoal: 2200,
+    defaultGoal: 2100,
     unit: '',
     settingKey: 'goal_calories',
     label: 'Calories',
